@@ -1,0 +1,33 @@
+================================================================
+EXTERNAL SPUR PAIR | zero profile shift | geometry/load calculation
+m [mm]=2.0000  alpha [deg]=20.0000
+Center [mm]=60.0000  z2/z1=2.0000
+Circular backlash [mm]=0.0800  radial clearance [mm]=0.5000
+Transverse contact ratio=1.6352
+Gear 1 z=20  width/bore [mm]=20.0000 / 12.0000
+  Pitch/base/tip/root diameters [mm]=40.0000 / 37.5877 / 44.0000 / 35.0000
+  Pitch/tip circular thickness [mm]=3.1016 / 1.3458
+Gear 2 z=40  width/bore [mm]=20.0000 / 20.0000
+  Pitch/base/tip/root diameters [mm]=80.0000 / 75.1754 / 84.0000 / 75.0000
+  Pitch/tip circular thickness [mm]=3.1016 / 1.4793
+CONTACT AND TOOTH REPEAT
+Base pitch [mm]=5.9043
+Pitch point to tip G1/G2 along action line [mm]=4.5960 / 5.0586
+Active path [mm]=9.6546
+Nominal face overlap [mm]=20.0000
+Root to bore wall G1/G2 [mm]=11.5000 / 27.5000
+Common divisor=20  Tooth pair repeats after 40 engagements.
+Distinct mates per tooth G1/G2=2 / 1
+Mesh frequency [Hz]=400.0000
+Tooth pair repeat [s]=0.1000
+Pitch velocity [m/s]=2.5133
+Peak sliding speed [m/s]=0.9535
+Driver=1  n1/n2 [rpm]=1200.0000 / -600.0000
+Normal tooth force [N]=1596.2667
+Tangential load / overlap [N/mm]=75.0000
+Ideal transmitted power [kW]=3.7699
+Torque magnitudes [N m] G1/G2=30.0000 / 60.0000
+Gear 1 force XYZ [N]=-545.9554, -1500.0000, 0
+Gear 2 force XYZ [N]=545.9554, 1500.0000, 0
+Axes +Z. Gear 2 center on +X. Strength rating unavailable.
+

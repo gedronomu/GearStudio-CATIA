@@ -1,0 +1,632 @@
+Option Explicit
+
+Private Const DESIGN_KEYS As String = "dc dm dr dt dl dh dd da"
+Private Const CHECK_KEYS As String = "cz1 cz2 cm ca"
+Private Const BLANK_KEYS As String = "bw1 bw2 bb1 bb2 bj"
+Private Const LOAD_KEYS As String = "ln lt lp ld"
+Private Const WORM_KEYS As String = "ws wz wm wq wa wh wn wt wd wf wc wu wl wb1 wb2"
+
+Private WithEvents tabs As MSForms.MultiPage
+Private WithEvents choices As MSForms.ListBox
+Private WithEvents calculate As MSForms.CommandButton
+Private WithEvents generate As MSForms.CommandButton
+Private WithEvents closeForm As MSForms.CommandButton
+Private entries As Collection
+Private candidates As Collection
+Private overrideRatio As MSForms.CheckBox
+Private representation As MSForms.ComboBox
+Private setup As MSForms.Frame
+Private reportHeading As MSForms.Label
+Private report As MSForms.TextBox
+Private searchKey As String
+Private WithEvents guide As MSForms.ComboBox
+Private WithEvents transfer As MSForms.CommandButton
+Private WithEvents exportBtn As MSForms.CommandButton
+Private WithEvents copyBtn As MSForms.CommandButton
+Private WithEvents phase As MSForms.ScrollBar
+Private WithEvents loadMode As MSForms.ComboBox
+Private displayGear As MSForms.Image
+Private metrics As MSForms.Label
+Private status As MSForms.Label
+Private lastPair As Variant
+Private Const P As Double = 3.14159265358979
+Private busy As Boolean
+
+Private Sub UserForm_Initialize()
+    Dim page As MSForms.Page, heading As MSForms.Label
+    busy = True
+    Set entries = New Collection
+    Set candidates = New Collection
+    Me.Caption = "Gear Studio 3  |  Component generator"
+    Me.Width = 981
+    Me.Height = 518
+    Me.BackColor = RGB(245, 248, 252)
+    Set heading = AddLabel(Me, "Gear Studio   /   Transmission", 14, 6, 355, 30)
+    heading.Font.Size = 18
+    heading.Font.Bold = True
+
+    Set status = AddLabel(Me, "", 373, 15, 575, 20)
+    status.Font.Bold = True
+    status.Font.Size = 10
+    Set tabs = Me.Controls.Add("Forms.MultiPage.1", "modeTabs", True)
+    SizeControl tabs, 12, 42, 350, 394
+    Do While tabs.Pages.Count < 3
+        tabs.Pages.Add
+    Loop
+    Set page = tabs.Pages(0)
+    page.Caption = "  Spur design  "
+    AddFields page, DESIGN_KEYS, _
+        "Locked center [mm]|Module [mm], 0 = search|Target z2/z1|Ratio tolerance [%]|Minimum teeth|Maximum teeth|Maximum OD [mm], 0 = none|Pressure angle [deg]", _
+        "60;2;2;1;18;100;0;20"
+    Set heading = AddLabel(page, "Teeth / module / achieved ratio / error", 10, 161, 303, 16)
+    heading.Font.Bold = True
+    Set choices = page.Controls.Add("Forms.ListBox.1", "candidateRows", True)
+    SizeControl choices, 10, 179, 307, 87
+    choices.IntegralHeight = False
+    Set overrideRatio = page.Controls.Add("Forms.CheckBox.1", "ratioOverride", True)
+    SizeControl overrideRatio, 10, 274, 307, 22
+    overrideRatio.Caption = "Accept the selected ratio outside tolerance"
+    overrideRatio.Enabled = False
+
+    Set transfer = page.Controls.Add("Forms.CommandButton.1", "usePair", True)
+    SizeControl transfer, 10, 305, 307, 24
+    transfer.Caption = "Edit selected pair in Pair check   " & ChrW(&H2192)
+    Set heading = AddLabel(page, "An asterisk marks a ratio outside tolerance.", 10, 336, 310, 18)
+    Set page = tabs.Pages(1)
+    page.Caption = "  Pair check  "
+    AddFields page, CHECK_KEYS & " ac dp", "Gear 1 teeth|Gear 2 teeth|Module [mm]|Pressure angle [deg]|Center distance [mm]|Diametral pitch [1/in]", "20;40;2;20;60;12.7"
+    Set heading = AddLabel(page, "DESIGN GUIDE", 10, 132, 300, 16)
+    heading.Font.Bold = True
+    Set guide = page.Controls.Add("Forms.ComboBox.1", "solveFor", True)
+    SizeControl guide, 10, 151, 305, 22
+    guide.Style = fmStyleDropDownList
+    guide.AddItem "Solve center distance from module and teeth"
+    guide.AddItem "Solve module from center distance and teeth"
+    guide.AddItem "Use diametral pitch and teeth"
+    guide.ListIndex = 0
+    Set heading = AddLabel(page, "Gray fields are calculated. Select Calculate after edits." & vbCrLf & vbCrLf & _
+        "External spur pair   /   Zero profile shift" & vbCrLf & _
+        "Full-depth teeth, parallel axes, equal backlash split." & vbCrLf & vbCrLf & _
+        "Pair check uses explicit tooth counts. Design search limits and ratio targets do not apply here.", 10, 191, 308, 140)
+    Set page = tabs.Pages(2)
+    page.Caption = "  Worm drive  "
+    AddFields page, WORM_KEYS, _
+        "Starts|Wheel teeth|Axial module [mm]|Worm diameter factor q|Axial pressure angle [deg]|" & _
+        "Hand: 1 RH / -1 LH|Signed driver speed [rpm]|Driver torque [N m]|Driver: 1 worm / 2 wheel|" & _
+        "Effective friction tan(rho)|Ambient [C]|UA [W/K], 0 = skip thermal|Oil limit [C]|Worm width [mm]|Wheel width [mm]", _
+        "2;40;4;10;20;1;1200;10;1;0.05;25;8;80;40;20"
+
+    Set setup = Me.Controls.Add("Forms.Frame.1", "spurInputs", True)
+    SizeControl setup, 373, 42, 344, 210
+    setup.Caption = "Geometry and operating conditions"
+    AddFields setup, BLANK_KEYS & " " & LOAD_KEYS, _
+        "Face width 1 [mm]|Face width 2 [mm]|Bore 1 [mm]|Bore 2 [mm]|Total circular backlash [mm]|" & _
+        "Signed driver speed [rpm]|Driver torque [N m]|Driver power [kW]|Driver: 1 or 2", _
+        "20;20;12;20;0.08;1200;30;0;1"
+
+    Set loadMode = setup.Controls.Add("Forms.ComboBox.1", "powerMode", True)
+    SizeControl loadMode, 10, 170, 297, 20
+    loadMode.Style = fmStyleDropDownList
+    loadMode.AddItem "Speed + torque"
+    loadMode.AddItem "Speed + power"
+    loadMode.AddItem "Geometry only"
+    loadMode.ListIndex = 0
+    Set heading = AddLabel(Me, "MESH PREVIEW    /    TRANSVERSE", 730, 46, 224, 18)
+    heading.Font.Bold = True
+    Set displayGear = Me.Controls.Add("Forms.Image.1", "pairImage", True)
+    SizeControl displayGear, 730, 67, 222, 148
+    displayGear.PictureSizeMode = fmPictureSizeModeZoom
+    displayGear.BorderStyle = fmBorderStyleNone
+    Set phase = Me.Controls.Add("Forms.ScrollBar.1", "meshPhase", True)
+    SizeControl phase, 730, 222, 222, 14
+    phase.Orientation = fmOrientationHorizontal
+    phase.Max = 40
+    phase.LargeChange = 5
+    phase.ControlTipText = "Rotate through one tooth pitch. Preview only."
+    Set heading = AddLabel(Me, "G1 blue   /   G2 teal     " & ChrW(&HB7) & "     Drag to rotate", 730, 242, 229, 17)
+    Set metrics = AddLabel(Me, "", 730, 268, 228, 171)
+    metrics.Font.Name = "Consolas"
+    metrics.Font.Size = 10
+    Set reportHeading = AddLabel(Me, "Calculation report", 373, 256, 344, 17)
+    reportHeading.Font.Bold = True
+    Set report = Me.Controls.Add("Forms.TextBox.1", "calculationOutput", True)
+    SizeControl report, 373, 273, 344, 163
+    report.MultiLine = True
+    report.WordWrap = False
+    report.ScrollBars = fmScrollBarsBoth
+    report.Locked = True
+    report.Font.Name = "Consolas"
+    report.Font.Size = 9
+
+    Set calculate = AddButton("doCalculate", ChrW(&H25B6) & "  Calculate", 12, 108)
+    calculate.Default = True
+    Set representation = Me.Controls.Add("Forms.ComboBox.1", "cadMode", True)
+    SizeControl representation, 131, 447, 150, 22
+    representation.Style = fmStyleDropDownList
+    representation.AddItem "Envelope layout"
+    representation.AddItem "Sampled involute teeth"
+    representation.ListIndex = 1
+    Set generate = AddButton("doGenerate", ChrW(&H25A7) & "  Generate CAD", 292, 134)
+    Set closeForm = AddButton("doClose", ChrW(&HD7) & "  Close", 866, 86)
+    Set copyBtn = AddButton("copyReport", "Copy report", 440, 110)
+    Set exportBtn = AddButton("exportFiles", "Export files", 562, 110)
+    exportBtn.ControlTipText = "Spur: two DXFs in mm + report. Worm: report only."
+    generate.BackColor = RGB(18, 98, 155)
+    generate.ForeColor = vbWhite
+    calculate.BackColor = RGB(208, 231, 248)
+    closeForm.Cancel = True
+    tabs.Value = 0
+    busy = False
+    guide_Change
+    loadMode_Change
+    tabs_Change
+    calculate_Click
+End Sub
+
+Private Sub SizeControl(ByVal item As Object, ByVal x As Single, ByVal y As Single, _
+                        ByVal w As Single, ByVal h As Single)
+    With item
+        .Left = x
+        .Top = y
+        .Width = w
+        .Height = h
+    End With
+End Sub
+
+Private Function AddLabel(ByVal host As Object, ByVal caption As String, _
+                          ByVal x As Single, ByVal y As Single, _
+                          ByVal w As Single, ByVal h As Single) As MSForms.Label
+    Dim item As MSForms.Label
+    Set item = host.Controls.Add("Forms.Label.1")
+    SizeControl item, x, y, w, h
+    item.Caption = caption
+    item.ForeColor = RGB(25, 40, 65)
+    item.BackStyle = fmBackStyleTransparent
+    Set AddLabel = item
+End Function
+
+Private Function AddButton(ByVal key As String, ByVal caption As String, _
+                           ByVal x As Single, ByVal w As Single) As MSForms.CommandButton
+    Dim item As MSForms.CommandButton
+    Set item = Me.Controls.Add("Forms.CommandButton.1", key, True)
+    SizeControl item, x, 445, w, 26
+    item.Caption = caption
+    item.Font.Name = "Segoe UI"
+    Set AddButton = item
+End Function
+
+Private Sub AddFields(ByVal host As Object, ByVal keys As String, _
+                      ByVal labels As String, ByVal defaults As String)
+    Dim names As Variant, captions As Variant, values As Variant
+    Dim i As Long, y As Single, entry As MSForms.TextBox, label As MSForms.Label
+    names = Split(keys, " ")
+    captions = Split(labels, "|")
+    values = Split(defaults, ";")
+    For i = 0 To UBound(names)
+        y = 8 + 17 * i
+        Set label = AddLabel(host, CStr(captions(i)), 10, y + 2, 210, 15)
+        Set entry = host.Controls.Add("Forms.TextBox.1", CStr(names(i)), True)
+        SizeControl entry, 222, y, 85, 16
+        entry.Value = values(i)
+        entries.Add entry, CStr(names(i))
+    Next i
+End Sub
+
+Private Function Fields(ByVal keys As String) As Variant
+    Dim names As Variant, values() As String, i As Long, entry As MSForms.TextBox
+    names = Split(keys, " ")
+    ReDim values(0 To UBound(names))
+    For i = 0 To UBound(names)
+        Set entry = entries(CStr(names(i)))
+        values(i) = Replace(Trim$(CStr(entry.Value)), ",", ".")
+    Next i
+    Fields = values
+End Function
+
+Private Function CurrentDesign() As String
+    Dim a As Variant, b As Variant
+    a = Fields(DESIGN_KEYS)
+    b = Fields(BLANK_KEYS)
+    CurrentDesign = Join(a, ";") & "|" & Join(b, ";")
+End Function
+
+Private Sub tabs_Change()
+    Dim isSpur As Boolean
+    If busy Then Exit Sub
+    isSpur = (tabs.Value <> 2)
+    setup.Visible = isSpur
+    representation.Enabled = isSpur
+    generate.Enabled = isSpur
+    If isSpur Then
+        reportHeading.Top = 256
+        SizeControl report, 373, 273, 344, 163
+    Else
+        reportHeading.Top = 43
+        SizeControl report, 373, 62, 344, 374
+    End If
+    ClearView
+    If isSpur Then
+        report.Value = "Select Calculate after editing. Use a decimal point or comma."
+    Else
+        metrics.Caption = "ZA worm drive" & vbCrLf & vbCrLf & "Calculation only" & vbCrLf & "No CAD or mesh preview."
+        report.Value = "Select Calculate to check the worm drive."
+    End If
+End Sub
+
+Private Function OutsideTolerance(ByVal row As Variant) As Boolean
+    OutsideTolerance = (Abs(CDbl(row(5))) > CDbl(row(6)) + 0.000000001)
+End Function
+
+Private Function SelectedGeometry(ByVal row As Variant) As Variant
+    SelectedGeometry = Array(Trim$(Str$(row(0))), Trim$(Str$(row(1))), _
+                             Trim$(Str$(row(2))), Trim$(Str$(row(3))))
+End Function
+
+Private Function DesignReport(ByVal row As Variant) As String
+    Dim note As String
+    note = "Achieved ratio: " & Format$(row(4), "0.0000") & vbCrLf & _
+           "Ratio error: " & Format$(row(5), "0.0000") & "%" & vbCrLf
+    If OutsideTolerance(row) Then note = note & "Outside ratio tolerance." & vbCrLf
+    note = note & "Target " & entries("dr").Value & "   Tolerance " & row(6) & "%" & vbCrLf
+    DesignReport = note & vbCrLf & SpurReport(SelectedGeometry(row), Fields(BLANK_KEYS), RunningLoads())
+End Function
+
+Private Sub calculate_Click()
+    Dim i As Long, row As Variant, caption As String
+    On Error GoTo Failed
+    ClearView
+    Select Case tabs.Value
+        Case 0
+            busy = True
+            searchKey = vbNullString
+            choices.Clear
+            overrideRatio.Value = False
+            overrideRatio.Enabled = False
+            Set candidates = SearchGears(Fields(DESIGN_KEYS), Fields(BLANK_KEYS))
+            searchKey = CurrentDesign()
+            For i = 1 To candidates.Count
+                row = candidates(i)
+                caption = row(0) & "/" & row(1) & "    m " & Format$(row(2), "0.###") & _
+                          "    i " & Format$(row(4), "0.0000") & _
+                          "    " & Format$(row(5), "+0.0000;-0.0000;0.0000") & "%"
+                If OutsideTolerance(row) Then caption = caption & " *"
+                choices.AddItem caption
+            Next i
+            If candidates.Count > 0 Then choices.ListIndex = 0
+            busy = False
+            If candidates.Count = 0 Then
+                report.Value = "No feasible pair at the locked center." & vbCrLf & _
+                               "Review module, tooth limits, bores, and maximum diameter."
+            Else
+                choices_Change
+            End If
+        Case 1
+            row = SolvedPair()
+            report.Value = SpurReport(row, Fields(BLANK_KEYS), RunningLoads())
+            ShowPair row
+        Case 2
+            report.Value = WormReport(Fields(WORM_KEYS))
+            status.Caption = "Worm drive   /   Calculation complete"
+    End Select
+    Exit Sub
+Failed:
+    busy = False
+    report.Value = Err.Description
+End Sub
+
+Private Sub choices_Change()
+    Dim row As Variant
+    If busy Or choices.ListIndex < 0 Then Exit Sub
+    On Error GoTo Failed
+    ClearView
+    overrideRatio.Value = False
+    If searchKey <> CurrentDesign() Then
+        overrideRatio.Enabled = False
+        report.Value = "Design inputs changed. Calculate to refresh the candidates."
+        Exit Sub
+    End If
+    row = candidates(choices.ListIndex + 1)
+    overrideRatio.Enabled = OutsideTolerance(row)
+    report.Value = DesignReport(row)
+    ShowPair SelectedGeometry(row)
+    If OutsideTolerance(row) Then
+        status.ForeColor = RGB(163, 72, 0)
+        status.Caption = "Outside tolerance   /   " & Format$(row(5), "+0.0000;-0.0000") & "%    Change module or accept deviation."
+    End If
+    Exit Sub
+Failed:
+    report.Value = Err.Description
+End Sub
+
+Private Sub generate_Click()
+    Dim row As Variant, geometry As Variant, output As String
+    On Error GoTo Failed
+    Select Case tabs.Value
+        Case 0
+            If searchKey <> CurrentDesign() Or choices.ListIndex < 0 Then
+                report.Value = "Calculate with the current inputs and select a candidate."
+                Exit Sub
+            End If
+            row = candidates(choices.ListIndex + 1)
+            output = DesignReport(row)
+            If OutsideTolerance(row) Then
+                If Not overrideRatio.Value Then
+                    report.Value = output & vbCrLf & "Accept the ratio deviation to generate this pair."
+                    Exit Sub
+                End If
+                output = output & vbCrLf & "Ratio deviation accepted for generation." & vbCrLf
+            End If
+            geometry = SelectedGeometry(row)
+        Case 1
+            geometry = SolvedPair()
+            output = SpurReport(geometry, Fields(BLANK_KEYS), RunningLoads())
+        Case Else
+            Exit Sub
+    End Select
+    ShowPair geometry
+    report.Value = output & vbCrLf & "Creating CATIA documents..."
+    Me.Repaint
+    GenerateSpur geometry, Fields(BLANK_KEYS), (representation.ListIndex = 1)
+    report.Value = "Created two unsaved CATParts and a CATProduct." & vbCrLf & _
+                   "Representation: " & representation.Value & vbCrLf & vbCrLf & output
+    Exit Sub
+Failed:
+    report.Value = "Generation stopped." & vbCrLf & Err.Description & vbCrLf & _
+                   "Any documents already created remain unsaved." & vbCrLf & vbCrLf & output
+End Sub
+
+Private Sub closeForm_Click()
+    Unload Me
+End Sub
+
+
+Private Sub ClearView()
+    copyBtn.Caption = "Copy report"
+    lastPair = Empty
+    Set displayGear.Picture = Nothing
+    phase.Enabled = False
+    metrics.Caption = ""
+    status.ForeColor = RGB(22, 65, 104)
+    status.Caption = "Select Calculate to update results"
+End Sub
+
+Private Sub guide_Change()
+    If busy Then Exit Sub
+    entries("cm").Enabled = (guide.ListIndex = 0)
+    entries("ac").Enabled = (guide.ListIndex = 1)
+    entries("dp").Enabled = (guide.ListIndex = 2)
+    ClearView
+    report.Value = "Select Calculate to solve the pair."
+End Sub
+
+Private Sub loadMode_Change()
+    If busy Then Exit Sub
+    entries("lt").Enabled = (loadMode.ListIndex = 0)
+    entries("lp").Enabled = (loadMode.ListIndex = 1)
+    entries("ln").Enabled = (loadMode.ListIndex <> 2)
+    entries("ld").Enabled = (loadMode.ListIndex <> 2)
+    ClearView
+    report.Value = "Select Calculate to refresh loads."
+End Sub
+
+Private Function RunningLoads() As Variant
+    Dim a As Variant
+    a = Fields(LOAD_KEYS)
+    Select Case loadMode.ListIndex
+        Case 0: a(2) = "0"
+        Case 1: a(1) = "0"
+        Case 2: a = Array("0", "0", "0", "1")
+    End Select
+    RunningLoads = a
+End Function
+
+Private Function Positive(ByVal key As String) As Double
+    Dim s As String
+    s = Replace(Trim$(entries(key).Value), ",", ".")
+    If s Like "*[!0-9.]*" Or UBound(Split(s, ".")) > 1 Or Val(s) <= 0 Then Err.Raise 5, , "Enter a positive number with a decimal point."
+    Positive = Val(s)
+End Function
+
+Private Function DecimalText(ByVal x As Double) As String
+    DecimalText = Replace(Format$(x, "0.############"), ",", ".")
+    If Right$(DecimalText, 1) = "." Then DecimalText = Left$(DecimalText, Len(DecimalText) - 1)
+End Function
+
+Private Function SolvedPair() As Variant
+    Dim total As Double, m As Double
+    total = Positive("cz1") + Positive("cz2")
+    Select Case guide.ListIndex
+        Case 0: m = Positive("cm")
+        Case 1: m = 2# * Positive("ac") / total
+        Case 2: m = 25.4 / Positive("dp")
+    End Select
+    If m < 0.1 Or m > 50 Then Err.Raise 5, , "Module must be between 0.1 and 50 mm."
+    If guide.ListIndex <> 0 Then entries("cm").Value = DecimalText(m)
+    If guide.ListIndex <> 1 Then entries("ac").Value = DecimalText(m * total / 2#)
+    If guide.ListIndex <> 2 Then entries("dp").Value = DecimalText(25.4 / m)
+    SolvedPair = Fields(CHECK_KEYS)
+End Function
+
+Private Sub transfer_Click()
+    Dim row As Variant, a As Variant, keys As Variant, i As Long
+    If searchKey <> CurrentDesign() Or choices.ListIndex < 0 Then
+        report.Value = "Calculate and select a pair first."
+        Exit Sub
+    End If
+    row = candidates(choices.ListIndex + 1)
+    If OutsideTolerance(row) And Not overrideRatio.Value Then
+        report.Value = "Accept the ratio deviation before transferring this pair."
+        Exit Sub
+    End If
+    a = SelectedGeometry(row)
+    keys = Split(CHECK_KEYS, " ")
+    For i = 0 To 3
+        entries(keys(i)).Value = a(i)
+    Next
+    tabs.Value = 1
+    guide.ListIndex = 0
+    calculate_Click
+End Sub
+
+Private Sub copyBtn_Click()
+    Dim data As New MSForms.DataObject
+    On Error GoTo Failed
+    data.SetText CStr(report.Value)
+    data.PutInClipboard
+    copyBtn.Caption = "Copied"
+    Exit Sub
+Failed:
+    MsgBox "Select the report and use Ctrl+A, Ctrl+C."
+End Sub
+
+Private Function PairLine(ByVal title As String, ByVal a As Double, ByVal b As Double) As String
+    PairLine = Left$(title & Space$(10), 10) & Right$(Space$(9) & Format$(a, "0.00"), 9) & Right$(Space$(9) & Format$(b, "0.00"), 9) & vbCrLf
+End Function
+
+Private Sub ShowPair(ByVal g As Variant)
+    Dim m As Double, d1 As Double, d2 As Double, a As Double, b As Variant
+    Dim n As Double, loads As Variant, speed As Double, info As String
+    m = Val(g(2))
+    d1 = m * Val(g(0))
+    d2 = m * Val(g(1))
+    a = Val(g(3)) * P / 180#
+    b = Fields(BLANK_KEYS)
+    loads = RunningLoads()
+    n = Abs(Val(loads(0)))
+    If Val(loads(3)) = 2 Then n = n * d2 / d1
+    speed = P * d1 * n / 60000#
+    info = "mm               G1       G2" & vbCrLf & _
+        PairLine("Pitch dia", d1, d2) & PairLine("Tip OD", d1 + 2 * m, d2 + 2 * m) & _
+        PairLine("Base dia", d1 * Cos(a), d2 * Cos(a)) & PairLine("Root dia", d1 - 2.5 * m, d2 - 2.5 * m) & _
+        PairLine("Bore", Val(b(2)), Val(b(3))) & PairLine("Width", Val(b(0)), Val(b(1))) & vbCrLf & _
+        "Center    " & Format$((d1 + d2) / 2, "0.000") & " mm" & vbCrLf & _
+        "Ratio     " & Format$(d2 / d1, "0.0000") & vbCrLf
+    If n > 0 Then info = info & "Speed     " & Format$(speed, "0.000") & " m/s" & vbCrLf & "Mesh freq " & Format$(n * Val(g(0)) / 60, "0.00") & " Hz"
+    metrics.Caption = info
+    report.Value = report.Value & vbCrLf & info
+    status.ForeColor = RGB(0, 110, 97)
+    status.Caption = "Geometry checked    /    " & g(0) & " + " & g(1) & " teeth    /    Recalculate after edits"
+    lastPair = Array(Val(g(0)), Val(g(1)), m, a, Val(b(2)), Val(b(3)), Val(b(4)))
+    phase.Enabled = True
+    DrawPair
+End Sub
+
+Private Sub phase_Change()
+    If Not IsEmpty(lastPair) Then DrawPair
+End Sub
+
+Private Sub DrawPair()
+    Const W As Long = 540, H As Long = 360
+    Dim pixels() As Byte, header(0 To 53) As Byte, fileNo As Integer, path As String
+    Dim i As Long, j As Long, k As Long, scaleMM As Double, r1 As Double, r2 As Double
+    Dim m As Double, a As Double, cx As Double, z As Long, pitch As Double, root As Double
+    Dim tip As Double, base As Double, bore As Double, off As Double, rot As Double
+    Dim x As Double, y As Double, radius As Double, u As Double, t As Double, inside As Boolean
+    Dim fs As Object, tmp As Object, bytes As Long, gear As Long
+    On Error GoTo Failed
+    m = lastPair(2)
+    a = lastPair(3)
+    r1 = m * lastPair(0) / 2
+    r2 = m * lastPair(1) / 2
+    scaleMM = (r1 + r2 + m) / 255
+    If (r1 + m) / 168 > scaleMM Then scaleMM = (r1 + m) / 168
+    If (r2 + m) / 168 > scaleMM Then scaleMM = (r2 + m) / 168
+    ReDim pixels(0 To W * H * 3 - 1)
+    For i = 0 To UBound(pixels) Step 3
+        pixels(i) = 68: pixels(i + 1) = 43: pixels(i + 2) = 23
+    Next
+    For gear = 0 To 1
+        z = lastPair(gear)
+        pitch = m * z / 2
+        root = pitch - 1.25 * m
+        tip = pitch + m
+        base = pitch * Cos(a)
+        bore = lastPair(gear + 4) / 2
+        off = (P * m - lastPair(6)) / (4 * pitch) + Tan(a) - a
+        cx = -r2
+        rot = phase.Value / 40#
+        If gear = 1 Then
+            cx = r1
+            rot = z / 2# - 0.5 - rot
+        End If
+        For j = 0 To H - 1
+            y = (j - 179.5) * scaleMM
+            For i = 0 To W - 1
+                x = (i - 269.5) * scaleMM - cx
+                radius = Sqr(x * x + y * y)
+                If radius >= bore And radius <= tip Then
+                    inside = (radius <= root)
+                    If Not inside Then
+                        u = (P / 2 - Atn(x / Abs(y))) * Sgn(y) * z / (2 * P) - rot
+                        t = 0
+                        If radius > base Then t = Sqr((radius / base) ^ 2 - 1)
+                        inside = (Abs(u - Int(u + 0.5)) * 2 * P / z <= off - t + Atn(t))
+                    End If
+                    k = (j * W + i) * 3
+                    If inside Then
+                        pixels(k) = 233 - 59 * gear
+                        pixels(k + 1) = 141 + 47 * gear
+                        pixels(k + 2) = 42 - 20 * gear
+                    End If
+                    If Abs(radius - pitch) < scaleMM Or Abs(radius - bore) < scaleMM Then
+                        pixels(k) = 250: pixels(k + 1) = 244: pixels(k + 2) = 217
+                    End If
+                End If
+            Next
+        Next
+    Next
+    header(0) = 66: header(1) = 77: header(10) = 54: header(14) = 40
+    header(18) = W Mod 256: header(19) = W \ 256
+    header(22) = H Mod 256: header(23) = H \ 256
+    header(26) = 1: header(28) = 24
+    bytes = W * H * 3 + 54
+    For i = 2 To 5
+        header(i) = bytes Mod 256
+        bytes = bytes \ 256
+    Next
+    Set fs = CreateObject("Scripting.FileSystemObject")
+    path = fs.BuildPath(fs.GetSpecialFolder(2).Path, fs.GetTempName & ".bmp")
+    Set tmp = fs.CreateTextFile(path, False)
+    tmp.Close
+    fileNo = FreeFile
+    Open path For Binary As #fileNo
+    Put #fileNo, , header
+    Put #fileNo, , pixels
+    Close #fileNo
+    Set displayGear.Picture = LoadPicture(path)
+    Kill path
+    Exit Sub
+Failed:
+    On Error Resume Next
+    If fileNo > 0 Then Close #fileNo
+    If Not tmp Is Nothing Then Kill path
+    Set displayGear.Picture = Nothing
+    report.Value = "Preview unavailable." & vbCrLf & report.Value
+End Sub
+
+Private Sub exportBtn_Click()
+    Dim row As Variant, g As Variant, summary As String, folder As Object, destination As String
+    On Error GoTo Failed
+    Select Case tabs.Value
+        Case 0
+            If searchKey <> CurrentDesign() Or choices.ListIndex < 0 Then Err.Raise 5, , "Calculate and select a current design first."
+            row = candidates(choices.ListIndex + 1)
+            If OutsideTolerance(row) And Not overrideRatio.Value Then Err.Raise 5, , "Accept the ratio deviation first."
+            g = SelectedGeometry(row)
+            summary = DesignReport(row)
+        Case 1
+            g = SolvedPair()
+            summary = SpurReport(g, Fields(BLANK_KEYS), RunningLoads())
+        Case 2
+            summary = WormReport(Fields(WORM_KEYS))
+    End Select
+    Set folder = CreateObject("Shell.Application").BrowseForFolder(0, "Choose export folder", 1)
+    If folder Is Nothing Then Exit Sub
+    destination = ExportStudio(folder.Self.Path, summary, g, Fields(BLANK_KEYS))
+    report.Value = summary
+    status.Caption = "Export complete"
+    MsgBox "Saved to " & destination, vbInformation
+    Exit Sub
+Failed:
+    MsgBox "Export stopped. " & Err.Description, vbExclamation
+End Sub
